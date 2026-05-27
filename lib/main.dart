@@ -57,7 +57,7 @@ class ControllerScreen extends StatefulWidget {
 }
 
 class _ControllerScreenState extends State<ControllerScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   // Bluetooth state
   FlutterBluetoothSerial bluetooth = FlutterBluetoothSerial.instance;
   BluetoothConnection? _connection;
@@ -80,11 +80,15 @@ class _ControllerScreenState extends State<ControllerScreen>
   late AnimationController _pulseController;
   late AnimationController _connectionGlowController;
 
+  // Bluetooth state change listener
+  StreamSubscription<BluetoothState>? _stateSubscription;
+
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
@@ -93,11 +97,13 @@ class _ControllerScreenState extends State<ControllerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 800),
     );
-    _loadPairedDevices();
+    _initBluetooth();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stateSubscription?.cancel();
     _sendTimer?.cancel();
     _pulseController.dispose();
     _connectionGlowController.dispose();
@@ -105,12 +111,49 @@ class _ControllerScreenState extends State<ControllerScreen>
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadPairedDevices();
+    }
+  }
+
+  Future<void> _initBluetooth() async {
+    // Check if enabled, request if not
+    try {
+      bool? isEnabled = await bluetooth.isEnabled;
+      if (isEnabled == false) {
+        await bluetooth.requestEnable();
+      }
+    } catch (_) {}
+
+    // Load paired devices initially
+    await _loadPairedDevices();
+
+    // Listen for state changes
+    _stateSubscription = bluetooth.onStateChanged().listen((state) {
+      if (state == BluetoothState.STATE_ON) {
+        _loadPairedDevices();
+      } else if (state == BluetoothState.STATE_OFF) {
+        setState(() {
+          _pairedDevices.clear();
+          _isConnected = false;
+        });
+      }
+    });
+  }
+
   // ── Bluetooth helpers ──────────────────────────────────────────────────────
 
   Future<void> _loadPairedDevices() async {
     try {
-      final devices = await bluetooth.getBondedDevices();
-      setState(() => _pairedDevices = devices);
+      bool? isEnabled = await bluetooth.isEnabled;
+      if (isEnabled == true) {
+        final devices = await bluetooth.getBondedDevices();
+        setState(() => _pairedDevices = devices);
+      } else {
+        setState(() => _pairedDevices = []);
+      }
     } catch (e) {
       _showSnackBar('Failed to load paired devices: $e');
     }
@@ -118,6 +161,16 @@ class _ControllerScreenState extends State<ControllerScreen>
 
   Future<void> _discoverDevices() async {
     if (_isDiscovering) return;
+
+    // Check if enabled first
+    try {
+      bool? isEnabled = await bluetooth.isEnabled;
+      if (isEnabled == false) {
+        bool? turnedOn = await bluetooth.requestEnable();
+        if (turnedOn != true) return; // User refused to turn on Bluetooth
+      }
+    } catch (_) {}
+
     setState(() {
       _isDiscovering = true;
       _pairedDevices.clear();
