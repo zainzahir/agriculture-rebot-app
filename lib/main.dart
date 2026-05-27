@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bluetooth_serial_ble/flutter_bluetooth_serial_ble.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ─── Entry Point ─────────────────────────────────────────────────────────────
 
@@ -67,6 +68,10 @@ class _ControllerScreenState extends State<ControllerScreen>
   bool _isConnected = false;
   bool _isDiscovering = false;
 
+  // Last connected device info
+  String? _lastDeviceAddress;
+  String? _lastDeviceName;
+
   // Speed state (visual only – the Arduino handles actual PWM)
   int _speedLevel = 5; // 1..10
   static const int _minSpeed = 1;
@@ -97,6 +102,7 @@ class _ControllerScreenState extends State<ControllerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 800),
     );
+    _loadLastConnectedDevice();
     _initBluetooth();
   }
 
@@ -109,6 +115,16 @@ class _ControllerScreenState extends State<ControllerScreen>
     _connectionGlowController.dispose();
     _disconnect();
     super.dispose();
+  }
+
+  Future<void> _loadLastConnectedDevice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      setState(() {
+        _lastDeviceAddress = prefs.getString('last_device_address');
+        _lastDeviceName = prefs.getString('last_device_name');
+      });
+    } catch (_) {}
   }
 
   @override
@@ -213,6 +229,17 @@ class _ControllerScreenState extends State<ControllerScreen>
       });
       _connectionGlowController.forward();
       _showSnackBar('Connected to ${device.name ?? device.address}');
+
+      // Save last connected device info
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('last_device_address', device.address);
+        await prefs.setString('last_device_name', device.name ?? 'HC-05');
+        setState(() {
+          _lastDeviceAddress = device.address;
+          _lastDeviceName = device.name ?? 'HC-05';
+        });
+      } catch (_) {}
 
       // Listen for disconnection
       connection.input?.listen(
@@ -337,6 +364,7 @@ class _ControllerScreenState extends State<ControllerScreen>
         child: Column(
           children: [
             _buildStatusBar(),
+            _buildQuickConnectCard(),
             _buildDeviceSelector(),
             const Spacer(flex: 1),
             _buildSpeedControl(),
@@ -446,6 +474,120 @@ class _ControllerScreenState extends State<ControllerScreen>
           ),
         );
       },
+    );
+  }
+
+  // ── Quick Connect Card ─────────────────────────────────────────────────────
+
+  Widget _buildQuickConnectCard() {
+    if (_isConnected || _lastDeviceAddress == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFF111829),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: const Color(0xFF00D4FF).withValues(alpha: 0.15),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF00D4FF).withValues(alpha: 0.05),
+              blurRadius: 16,
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00D4FF).withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.bolt_rounded,
+                color: Color(0xFF00D4FF),
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'QUICK CONNECT',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                      color: Color(0xFF00D4FF),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _lastDeviceName ?? 'HC-05',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  Text(
+                    _lastDeviceAddress!,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.white.withValues(alpha: 0.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ElevatedButton(
+              onPressed: _isConnecting
+                  ? null
+                  : () {
+                      _connect(
+                        BluetoothDevice(
+                          address: _lastDeviceAddress!,
+                          name: _lastDeviceName,
+                        ),
+                      );
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00D4FF),
+                foregroundColor: Colors.black,
+                elevation: 2,
+                shadowColor: const Color(0xFF00D4FF).withValues(alpha: 0.4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              ),
+              child: _isConnecting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(Colors.black),
+                      ),
+                    )
+                  : const Text(
+                      'Connect',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
